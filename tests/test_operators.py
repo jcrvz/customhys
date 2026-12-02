@@ -3,12 +3,61 @@ Test suite for operators module.
 Tests search operators and their functionality.
 """
 
+import ast
+
 import numpy as np
 import pytest
 
 from customhys import benchmark_func as bf
 from customhys import operators as op
 from customhys import population as pp
+
+
+@pytest.mark.parametrize(
+    "operator, kwargs",
+    [
+        ("central_force_dynamic", {}),
+        ("firefly_dynamic", {}),
+        ("gravitational_search", {}),
+        ("random_flight", {}),
+        ("local_random_walk", {}),
+        ("random_search", {}),
+        ("swarm_dynamic", {}),
+        ("spiral_dynamic", {}),
+        ("genetic_mutation", {}),
+        ("genetic_crossover", {}),
+        ("linear_system", {"matrix": np.eye(2) * 0.8, "offset": "particularbest", "noise": 0.01}),
+    ],
+)
+def test_rejected_operator_restores_positions_and_fitness(operator, kwargs):
+    """Rejecting a proposal must restore the coordinates evaluated previously."""
+    np.random.seed(42)
+    problem = bf.Rastrigin(2)
+    pop = pp.Population(problem.get_search_range(), num_agents=8)
+    pop.initialise_positions("random")
+    pop.evaluate_fitness(problem.get_function_value)
+    pop.update_positions("population", "all")
+    pop.update_positions("particular", "all")
+    pop.update_positions("global", "greedy")
+
+    # Accept one move first, so stale "previous" registers (from before this move) differ from the current state
+    op.random_search(pop, scale=0.2)
+    pop.evaluate_fitness(problem.get_function_value)
+    pop.update_positions("population", "all")
+    pop.update_positions("global", "greedy")
+    original_positions = pop.positions.copy()
+    original_fitness = pop.fitness.copy()
+
+    getattr(op, operator)(pop, **kwargs)
+    pop.evaluate_fitness(problem.get_function_value)
+    pop.update_positions("population", "none")
+
+    np.testing.assert_array_equal(pop.positions, original_positions)
+    np.testing.assert_array_equal(pop.fitness, original_fitness)
+    np.testing.assert_allclose(
+        [problem.get_function_value(position) for position in pop.get_positions()],
+        pop.fitness,
+    )
 
 
 class TestOperatorsAvailability:
@@ -295,6 +344,30 @@ class TestOperatorOutputBounds:
         population.positions = original_positions.copy()
         op.random_sample(population)
         assert np.all(np.isfinite(population.positions))
+
+
+class _Numpy2Float(np.float64):
+    """np.float64 that prints like NumPy >= 2 does, so the test does not depend on the installed NumPy version."""
+
+    def __repr__(self):
+        return f"np.float64({float(self)})"
+
+
+class TestBuildOperators:
+    def test_collection_file_holds_plain_python_literals(self, tmp_path, monkeypatch):
+        """Parameter values coming from NumPy must be written as plain literals, not 'np.float64(...)'."""
+        monkeypatch.chdir(tmp_path)
+        scales = np.array([_Numpy2Float(0.1), _Numpy2Float(0.5)], dtype=object)
+        heuristics = [("random_search", {"scale": scales, "n": np.array([1, 2])}, ["greedy"])]
+
+        op.build_operators(heuristics, file_name="test_collection")
+
+        lines = (tmp_path / "collections" / "test_collection.txt").read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 4
+        assert "np." not in "".join(lines)
+        parsed = [ast.literal_eval(line) for line in lines]
+        assert sorted(p[1]["scale"] for p in parsed) == [0.1, 0.1, 0.5, 0.5]
+        assert all(isinstance(p[1]["n"], int) for p in parsed)
 
 
 if __name__ == "__main__":
