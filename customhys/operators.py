@@ -1544,7 +1544,14 @@ def build_operators(heuristics: list | None = None, file_name: str = "operators_
             # For each combination, create a single dictionary which
             # corresponds to a simple search operator
             for combi in range(num_combinations):
-                list_tuples = [(par_names[k], par_values[k][indices[k][combi]]) for k in range(num_parameters)]
+                # NumPy >= 2 prints scalars as 'np.float64(0.1)', which is not a valid literal in the collection file
+                list_tuples = [
+                    (
+                        par_names[k],
+                        v.item() if isinstance(v := par_values[k][indices[k][combi]], np.generic) else v,
+                    )
+                    for k in range(num_parameters)
+                ]
                 simple_par_combination = dict(list_tuples)
                 for selector in selectors:
                     file.write(f"('{operator}', {simple_par_combination}, '{selector}')\n")
